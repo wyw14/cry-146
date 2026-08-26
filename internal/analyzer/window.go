@@ -38,7 +38,13 @@ func (w *Window) Add(sample model.Sample) bool {
 		if sample.At <= last.At {
 			return false
 		}
-		_ = last
+		// An interruption longer than the configured max gap means the
+		// composition may have drifted while the analyzer was offline. The
+		// stale trend can no longer be stitched onto this qualified result,
+		// so discard it and re-accumulate from here.
+		if sample.At-last.At > w.maxGap {
+			w.samples = w.samples[:0]
+		}
 	}
 	w.samples = append(w.samples, sample)
 	return true
