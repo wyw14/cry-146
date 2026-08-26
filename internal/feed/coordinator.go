@@ -25,18 +25,28 @@ func NewCoordinator() *Coordinator { return &Coordinator{Current: &Route{}, Prev
 
 func (c *Coordinator) Switch(ctx context.Context, source string, campaign model.Campaign) error {
 	old := c.Current
-	c.Current = &Route{}
-	c.Current.Prepare(source)
-	if err := c.Current.Activate(); err != nil {
-		return err
-	}
-	c.emit("new-active", old, c.Current)
+	// Isolate the old source and confirm flow is zero before energizing the
+	// next branch. Energizing the new valve while the old branch still carries
+	// flow cross-contaminates the feed and upsets the column bottoms, so the
+	// old branch must be closed and verified first.
 	if old.Source != "" {
 		if err := old.Close(ctx); err != nil {
 			return err
 		}
+		if !old.Isolated() {
+			return errors.New("old feed source is not isolated")
+		}
 		c.emit("old-isolated", old, nil)
 	}
+	c.Current = &Route{}
+	c.Current.Prepare(source)
+	if err := c.Current.Activate(); err != nil {
+		// Roll back to the isolated old route so the coordinator never reports
+		// a half-energized feed path.
+		c.Current = old
+		return err
+	}
+	c.emit("new-active", old, c.Current)
 	c.Previous = old
 	return nil
 }
