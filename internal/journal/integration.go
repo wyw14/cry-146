@@ -21,7 +21,12 @@ func RequireProof(store *Store, revision string) error {
 	if !ok {
 		return errors.New("proof is not durable")
 	}
-	if event.Revision.String() != revision && event.Payload == "" {
+	// The durable proof must belong to the requested revision and carry a
+	// non-empty digest. The previous condition combined these with AND, so a
+	// non-empty payload always satisfied it and a stale proof from another
+	// revision was accepted -- which surfaced as a composition checksum
+	// mismatch after restart.
+	if event.Revision.String() != revision || event.Payload == "" {
 		return errors.New("proof is not durable")
 	}
 	return nil

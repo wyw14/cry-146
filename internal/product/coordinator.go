@@ -36,10 +36,15 @@ func (c *Coordinator) Publish(plan model.ProductPlan) error {
 }
 
 func (c *Coordinator) Recover(plan model.ProductPlan) error {
+	// Recovery may not re-open the side-line unless the composition proof for
+	// this revision is durably persisted. Being on-spec does not waive the
+	// durable proof requirement: a restart that re-opens a route without a
+	// matching proof produces a checksum mismatch in the composition trace.
 	if err := journal.RequireProof(c.Journal, plan.Revision.String()); err != nil {
-		if !campaign.CanRoute(c.Campaign.Snapshot()) {
-			return err
-		}
+		return err
+	}
+	if !campaign.CanRoute(c.Campaign.Snapshot()) {
+		return errors.New("campaign is not routable during recovery")
 	}
 	return c.Route.Open(plan)
 }
@@ -51,14 +56,14 @@ func (c *Coordinator) PublishWithProof(plan model.ProductPlan, proof model.Proof
 	if proof.Revision != plan.Revision || proof.Digest == "" {
 		return errors.New("proof does not match product revision")
 	}
-	if err := c.Route.Open(plan); err != nil {
-		return err
-	}
+	// Persist the composition proof before opening the side-line. If the
+	// durable write fails the route must stay closed so recovery cannot
+	// route a product whose proof was never reliably persisted.
 	if err := journal.PersistProof(c.Journal, proof, c.Campaign.Snapshot()); err != nil {
 		return err
 	}
 	c.proof = proof
-	return nil
+	return c.Route.Open(plan)
 }
 
 func (c *Coordinator) Proof() model.Proof { return c.proof }
